@@ -7,7 +7,7 @@
 import { StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { bandPath, extent } from "./diffScroll";
-import { mergeChangeType } from "./mergeGutters";
+import { paintedType } from "./mergeGutters";
 import { changesSide, mergeField, type MergeSide } from "./mergeModel";
 import "./diffBands.css";
 
@@ -76,7 +76,7 @@ export function drawMergeDivider(
     const [r0, r1] = extent(result, c.from, c.to).map((y) => y + offResult) as [number, number];
     if ((s1 < -1 && r1 < -1) || (s0 > h + 1 && r0 > h + 1)) continue;
     const [a0, a1, b0, b1] = side === "left" ? [s0, s1, r0, r1] : [r0, r1, s0, s1];
-    const type = mergeChangeType(c);
+    const type = paintedType(result.state, c);
     const midA = (a0 + a1) / 2;
     const midB = (b0 + b1) / 2;
     paths +=

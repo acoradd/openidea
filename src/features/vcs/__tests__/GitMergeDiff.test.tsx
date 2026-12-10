@@ -35,7 +35,8 @@ describe("historical merge comparison", () => {
     );
     await waitFor(() => expect(container.querySelectorAll(".cm-editor")).toHaveLength(3));
     expect(container.querySelectorAll('.cm-content[contenteditable="false"]')).toHaveLength(3);
-    expect(container.querySelectorAll(".cm-diffLine-modified").length).toBeGreaterThanOrEqual(3);
+    // The line differs in all three versions: one conflict, painted so in every pane.
+    expect(container.querySelectorAll(".cm-line.cm-mergeLine-conflict")).toHaveLength(3);
     unmount();
   });
 });

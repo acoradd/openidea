@@ -6,6 +6,7 @@
  */
 import {
   EditorSelection,
+  Facet,
   RangeSet,
   StateEffect,
   StateField,
@@ -199,6 +200,20 @@ export function mergeChangeType(c: MergeChange): MergeChangeType {
   return c.base === "" ? "inserted" : changed === "" ? "deleted" : "modified";
 }
 
+/**
+ * The colours of a past merge (ThreeSideDiffColors.MERGE_RESULT, the Git Log's diff of a merge
+ * commit): the middle pane is the merged file, so what both parents lack reads as inserted and what
+ * they have more as deleted, the other way round from a merge to do; conflicts and modifications stay.
+ */
+export const mergeResultColors = Facet.define<boolean, boolean>({ combine: (values) => values.some(Boolean) });
+
+/** The type `c` is painted in, in the colours `state` uses. */
+export function paintedType(state: EditorState, c: MergeChange): MergeChangeType {
+  const type = mergeChangeType(c);
+  if (!state.facet(mergeResultColors)) return type;
+  return type === "inserted" ? "deleted" : type === "deleted" ? "inserted" : type;
+}
+
 /** Each side's differences from the base by IDEA's rules (line fragments and the words inside them). */
 export interface MergeWords {
   readonly left: readonly Chunk[];
@@ -336,7 +351,7 @@ export function resultMarks(words: MergeWords | null): Extension {
     const doc = state.doc;
     for (const c of state.field(mergeField)) {
       if (!isResolved(c)) {
-        paintChange(doc, c.from, c.to, mergeChangeType(c), hasWords(words, c), lines, gutters);
+        paintChange(doc, c.from, c.to, paintedType(state, c), hasWords(words, c), lines, gutters);
       } else if (c.to > c.from) {
         const last = doc.lineAt(c.to - 1).number;
         for (let n = doc.lineAt(c.from).number; n <= last; n++) lines.push(resolvedLine.range(doc.line(n).from));
@@ -344,7 +359,7 @@ export function resultMarks(words: MergeWords | null): Extension {
     }
     return painted(lines, gutters);
   };
-  return paintField(paint, (tr) => tr.startState.field(mergeField) !== tr.state.field(mergeField));
+  return paintField(paint, (tr) => tr.startState.field(mergeField, false) !== tr.state.field(mergeField));
 }
 
 const resolvedLine = Decoration.line({ class: "cm-merge-resolved" });
@@ -354,13 +369,14 @@ const resolvedLine = Decoration.line({ class: "cm-merge-resolved" });
  * colour of their change; a word only the base has becomes a thin bar in `empty`.
  */
 function sideWordPieces(
-  doc: Text,
+  state: EditorState,
   side: MergeSide,
   chunks: readonly Chunk[],
   open: readonly MergeChange[],
   pieces: WordPiece[],
   empty: Range<Decoration>[],
 ) {
+  const doc = state.doc;
   let next = 0;
   for (const chunk of chunks) {
     if (!hasInnerFragments(chunk)) continue;
@@ -370,7 +386,7 @@ function sideWordPieces(
       while (next < open.length && sideRange(open[next]!, side)[1] < to) next++;
       const owner = open[next];
       if (!owner || sideRange(owner, side)[0] > from) continue;
-      const type = mergeChangeType(owner);
+      const type = paintedType(state, owner);
       if (from === to) {
         empty.push(emptyWord[type].range(Math.min(from, doc.length)));
         continue;
@@ -419,12 +435,12 @@ export function sideMarks(side: MergeSide, words: MergeWords | null): Extension 
     const open = state.field(sideChanges).filter((c) => changesSide(c, side) && !c.done[side]);
     for (const c of open) {
       const [from, to] = sideRange(c, side);
-      paintChange(state.doc, from, to, mergeChangeType(c), sideHasWords(words, c, side), lines, gutters);
+      paintChange(state.doc, from, to, paintedType(state, c), sideHasWords(words, c, side), lines, gutters);
     }
-    if (words) sideWordPieces(state.doc, side, words[side], open, pieces, lines);
+    if (words) sideWordPieces(state, side, words[side], open, pieces, lines);
     return painted(lines, gutters, pieces);
   };
-  const field = paintField(paint, (tr) => tr.startState.field(sideChanges) !== tr.state.field(sideChanges));
+  const field = paintField(paint, (tr) => tr.startState.field(sideChanges, false) !== tr.state.field(sideChanges));
   const wordLayer = layer({
     above: false,
     class: "cm-mergeWordLayer",
@@ -451,8 +467,8 @@ export function sideMarks(side: MergeSide, words: MergeWords | null): Extension 
   return [sideChanges, field, wordLayer];
 }
 
-const stripeMark = (c: MergeChange, from: number, to: number): ScrollbarMark => {
-  const type = mergeChangeType(c);
+const stripeMark = (state: EditorState, c: MergeChange, from: number, to: number): ScrollbarMark => {
+  const type = paintedType(state, c);
   return {
     from,
     to: to > from ? to - 1 : from,
@@ -470,14 +486,14 @@ const stripeMark = (c: MergeChange, from: number, to: number): ScrollbarMark => 
 export function mergeStripe(pane: MergeSide | "result"): Extension {
   const marks =
     pane === "result"
-      ? scrollbarMarks.compute([mergeField], (state): readonly ScrollbarMark[] =>
-          state.field(mergeField).flatMap((c) => (isResolved(c) ? [] : [stripeMark(c, c.from, c.to)])),
+      ? scrollbarMarks.compute([mergeField, mergeResultColors], (state): readonly ScrollbarMark[] =>
+          state.field(mergeField).flatMap((c) => (isResolved(c) ? [] : [stripeMark(state, c, c.from, c.to)])),
         )
-      : scrollbarMarks.compute([sideChanges], (state): readonly ScrollbarMark[] =>
+      : scrollbarMarks.compute([sideChanges, mergeResultColors], (state): readonly ScrollbarMark[] =>
           state.field(sideChanges).flatMap((c) => {
             if (!changesSide(c, pane) || c.done[pane]) return [];
             const [from, to] = pane === "left" ? c.leftRange : c.rightRange;
-            return [stripeMark(c, from, to)];
+            return [stripeMark(state, c, from, to)];
           }),
         );
   return [marks, overviewLane];

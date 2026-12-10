@@ -67,6 +67,28 @@
   flex: 1;
   min-width: 0;
 }
+/* A merge commit's panes, with a divider between each pair for the bands of its changes. */
+.banded {
+  --band-width: 30px;
+}
+.labels.banded {
+  column-gap: var(--band-width);
+}
+.panes.banded {
+  grid-template-columns: minmax(0, 1fr) var(--band-width) minmax(0, 1fr) var(--band-width) minmax(0, 1fr);
+}
+.divider {
+  position: relative;
+  overflow: hidden;
+  /* Between the panes: their surface, as the side-by-side diff's divider. */
+  background: var(--bg-editor, var(--bg-app));
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+}
+.divider > svg {
+  position: absolute;
+  inset: 0;
+}
 .status {
   color: var(--fg-secondary);
   padding: var(--space-3);

@@ -2,6 +2,7 @@ import { EditorState, type Extension } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
 import { drawMergeDivider } from "../mergeDividers";
+import { mergeResultColors } from "../mergeGutters";
 import { applyTo, mergeField, startMerge } from "../mergeModel";
 
 const lines = (...l: string[]) => l.map((x) => `${x}\n`).join("");
@@ -77,5 +78,21 @@ describe("merge dividers", () => {
     expect(midlines(l.svg)).toEqual(["cm-diffBandLine cm-diffBand-inserted"]);
     expect(bands(r.svg)).toEqual(["cm-diffBand cm-diffBand-deleted", "cm-diffBand cm-diffBand-modified"]);
     expect(midlines(r.svg)).toEqual(["cm-diffBandLine cm-diffBand-deleted", "cm-diffBandLine cm-diffBand-modified"]);
+  });
+
+  // The Git Log's diff of a merge commit (ThreeSideDiffColors.MERGE_RESULT): the middle is the merged
+  // file, so what it has more than a parent is inserted and what it lacks deleted.
+  it("swaps inserted and deleted bands in a past merge's colours", () => {
+    const base = lines("a", "b", "c", "d", "e", "f", "g", "h", "i");
+    const left = lines("a", "new", "b", "c", "d", "e", "f", "g", "h", "i");
+    const right = lines("a", "b", "c", "e", "f", "G", "h", "i");
+    const start = startMerge(left, base, right);
+    const result = view(start.text, [mergeField.init(() => start.changes), mergeResultColors.of(true)]);
+    const l = divider();
+    const r = divider();
+    drawMergeDivider("left", view(left), result, l.el, l.svg);
+    drawMergeDivider("right", view(right), result, r.el, r.svg);
+    expect(bands(l.svg)).toEqual(["cm-diffBand cm-diffBand-deleted"]);
+    expect(bands(r.svg)).toEqual(["cm-diffBand cm-diffBand-inserted", "cm-diffBand cm-diffBand-modified"]);
   });
 });

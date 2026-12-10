@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import type { EditorInput } from "@/workbench/contributions";
 import { readDiffSide } from "./diffInput";
 import { repositoryPath } from "./repositoryPaths";
-import { compareThreeTexts, ThreePaneDiff, type ThreePanes } from "./ThreePaneDiff";
+import { compareMergeResult, ThreePaneDiff, type ThreePanes } from "./ThreePaneDiff";
 
-/** Read-only parent / merge result / parent comparison, independent of the worktree. */
+/** Read-only parent / merge result / parent comparison, independent of the worktree, as IDEA shows a merge commit. */
 export function GitMergeDiff({ input }: { input: EditorInput }) {
   const data = input.data as {
     repo: string;
@@ -21,7 +21,7 @@ export function GitMergeDiff({ input }: { input: EditorInput }) {
     const title = (side: (typeof sides)[number]) => `${side.rev.slice(0, 8)} · ${side.path}`;
     return [title(sides[0]), title(sides[1]), title(sides[2])] satisfies ThreePanes<string>;
   }, [sides]);
-  const [model, setModel] = useState<ReturnType<typeof compareThreeTexts> | null>(null);
+  const [model, setModel] = useState<ReturnType<typeof compareMergeResult> | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -31,7 +31,7 @@ export function GitMergeDiff({ input }: { input: EditorInput }) {
       .then((texts) => {
         if (!alive) return;
         setError(null);
-        setModel(compareThreeTexts(texts));
+        setModel(compareMergeResult(texts));
       })
       .catch((failure) => alive && setError(String(failure)));
     return () => {
