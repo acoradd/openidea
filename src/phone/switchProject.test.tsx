@@ -21,6 +21,7 @@ import { lastPhoneProject } from "./project";
 import { invokeOn, phoneConnect, phoneStatus, reopenOnPhone, type PhoneSession } from "./route";
 import { useActiveWorkspace } from "@/platform/phoneWorkspace";
 import { PhoneControls } from "@/workbench/mobile/store";
+import { useApplyTheme } from "@/workbench/theme";
 import { mountWindowRoot } from "../windowBoot";
 
 vi.mock("../windowBoot", () => ({ mountWindowRoot: vi.fn() }));
@@ -41,6 +42,7 @@ vi.mock("@tauri-apps/api/event", async (original) => ({
 }));
 
 function Workbench() {
+  useApplyTheme();
   const controls = useContext(PhoneControls)!;
   return (
     <>
@@ -83,13 +85,15 @@ async function launch() {
   vi.mocked(phoneConnect).mockImplementation(async (id) => session(id));
   vi.mocked(reopenOnPhone).mockResolvedValue(data);
   vi.mocked(invokeOn).mockImplementation((_session, cmd) =>
-    cmd === "recent_projects" ? new Promise(() => {}) : Promise.resolve(data),
+    cmd === "recent_projects"
+      ? Promise.resolve([{ name: "app", path, openedAtMs: 1, branch: null }])
+      : Promise.resolve(data),
   );
   bootPhone();
   const App = vi.mocked(mountWindowRoot).mock.lastCall![0];
   render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /Connect to Studio/ }));
   const appBtn = await screen.findByRole("button", { name: /Open app on Studio/ });
-  expect(phoneConnect).not.toHaveBeenCalled();
   fireEvent.click(appBtn);
   const draft = await screen.findByLabelText("Draft");
   fireEvent.change(draft, { target: { value: "Not sent" } });
@@ -171,10 +175,10 @@ it("hides legacy endpoint IDs offline and picks up the desktop alias on Resume w
   bootPhone();
   const App = vi.mocked(mountWindowRoot).mock.lastCall![0];
   render(<App />);
-  expect(await screen.findByText("P2P · Remote Server")).toBeVisible();
-  expect(phoneConnect).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: /Open app/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Connect to Studio/ }));
   expect(await screen.findByText("P2P · lab-dell")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Open app/ }));
+  expect(await screen.findByLabelText("Draft")).toBeVisible();
   expect(reopenOnPhone).toHaveBeenCalledWith(expect.objectContaining({ id: studio.id }), remote);
   const saved = loadCatalog();
   expect(saved.entries[0]).toMatchObject({ hostName: "lab-dell", key: cached.key, path: remote });
@@ -189,10 +193,13 @@ it("allows retry after workbench startup fails without treating a partially open
   vi.mocked(phoneStatus).mockResolvedValue({ desktops: [studio], hosts: [], connected: false });
   vi.mocked(phoneConnect).mockResolvedValue(session("one"));
   vi.mocked(reopenOnPhone).mockResolvedValue(data);
-  vi.mocked(invokeOn).mockResolvedValue(null);
+  vi.mocked(invokeOn).mockImplementation(async (_session, cmd) =>
+    cmd === "recent_projects" ? [{ name: "app", path, openedAtMs: 1, branch: null }] : null,
+  );
   bootPhone();
   const App = vi.mocked(mountWindowRoot).mock.lastCall![0];
   render(<App />);
+  fireEvent.click(await screen.findByRole("button", { name: /Connect to Studio/ }));
   fireEvent.click(await screen.findByRole("button", { name: /Open app on Studio/ }));
   await screen.findByText("Workbench load failed");
   expect(useActiveWorkspace.getState().current).toBeNull();
@@ -238,4 +245,47 @@ it("drops retired desktop SSH routes and never resumes a relay from a direct ser
     [studio.id, remote],
     [direct.id, path],
   ]);
+});
+
+it("keeps the light theme across connection switches and cold relaunch while the OS prefers dark", async () => {
+  const light = { ...data, settings: { appearance: { theme: "light" } } as never };
+  const catalog = rememberOpen(emptyCatalog(), projectAt(studio, path));
+  catalog.entries.push(projectAt(orbit, path));
+  saveCatalog(catalog);
+  vi.mocked(phoneStatus).mockResolvedValue({ desktops: [studio], hosts: [orbit], connected: false });
+  vi.mocked(phoneConnect).mockImplementation(async (id) => session(id));
+  vi.mocked(reopenOnPhone).mockResolvedValue(light);
+  vi.mocked(invokeOn).mockImplementation((_session, cmd) =>
+    cmd === "recent_projects"
+      ? Promise.resolve([{ name: "app", path, openedAtMs: 1, branch: null }])
+      : Promise.resolve(light),
+  );
+  bootPhone();
+  const App = vi.mocked(mountWindowRoot).mock.lastCall![0];
+  const first = render(<App />);
+  // Fresh install with no saved startup theme follows the OS dark preference.
+  expect(document.documentElement.dataset.theme).toBe("dark");
+  fireEvent.click(await screen.findByRole("button", { name: /Connect to Studio/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /Open app on Studio/ }));
+  await screen.findByLabelText("Draft");
+  expect(document.documentElement.dataset.theme).toBe("light");
+  await switchToOrbit();
+  await waitFor(() => expect(useActiveWorkspace.getState().current?.hostId).toBe("two"));
+  expect(document.documentElement.dataset.theme).toBe("light");
+  await act(async () => {
+    await executeAction("phone.previousWorkspace");
+  });
+  await waitFor(() => expect(useActiveWorkspace.getState().current?.hostId).toBe("one"));
+  expect(document.documentElement.dataset.theme).toBe("light");
+
+  // Simulate closing and reopening the app: public/boot.js restores the saved light theme
+  // from localStorage before bootPhone() runs, and the home screen must keep it.
+  first.unmount();
+  useProject.setState({ project: null, settings: null });
+  useActiveWorkspace.setState(useActiveWorkspace.getInitialState(), true);
+  bootPhone();
+  const Relaunched = vi.mocked(mountWindowRoot).mock.lastCall![0];
+  render(<Relaunched />);
+  await screen.findByRole("button", { name: /Connect to Studio/ });
+  expect(document.documentElement.dataset.theme).toBe("light");
 });
